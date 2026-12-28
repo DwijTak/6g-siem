@@ -1,225 +1,161 @@
-import numpy as np
 import matplotlib.pyplot as plt
+import pandas as pd
 import streamlit as st
+from siem_pipeline import ATTACK_TYPES, PILOT_INDICES, SionnaSIEMEngine
+from storage import clear_events, fetch_events, get_db_summary, init_db, log_event
 
-st.set_page_config(page_title="6G_L1_SIEM // CONSOLE", layout="wide")
+st.set_page_config(page_title="6G L1 Jamming Detector", layout="wide")
+init_db()
 
-st.markdown(
-    """
-    <style>
-    /* Global razor-sharp edges, zero curves, zero shadows, zero color */
-    *, *::before, *::after {
-        border-radius: 0px !important;
-        box-shadow: none !important;
-        outline: none !important;
-        font-family: "JetBrains Mono", "Fira Code", "Courier New", monospace !important;
-    }
-    html, body, .stApp {
-        background-color: #000000 !important;
-        color: #ffffff !important;
-    }
-    section[data-testid="stSidebar"] {
-        background-color: #000000 !important;
-        border-right: 1px solid #444444 !important;
-    }
-    /* Metric boxes */
-    div[data-testid="stMetric"] {
-        background-color: #000000 !important;
-        border: 1px solid #444444 !important;
-        padding: 10px 14px !important;
-    }
-    div[data-testid="stMetric"] label {
-        color: #888888 !important;
-        font-size: 0.72rem !important;
-        letter-spacing: 0.08em !important;
-    }
-    div[data-testid="stMetric"] [data-testid="stMetricValue"] {
-        color: #ffffff !important;
-        font-size: 1.15rem !important;
-    }
-    /* Inputs, dropdowns, buttons */
-    .stButton > button,
-    .stSelectbox > div > div,
-    .stNumberInput input,
-    div[data-baseweb="select"] > div,
-    div[data-baseweb="popover"] *,
-    ul[role="listbox"] {
-        border: 1px solid #666666 !important;
-        background-color: #000000 !important;
-        color: #ffffff !important;
-    }
-    /* Kill Streamlit red slider track, fill, value text, and thumb */
-    div[data-baseweb="slider"] > div > div > div {
-        background-color: #333333 !important;
-        height: 2px !important;
-    }
-    div[data-baseweb="slider"] > div > div > div > div {
-        background-color: #ffffff !important;
-        height: 2px !important;
-    }
-    div[data-baseweb="slider"] [role="slider"] {
-        background-color: #ffffff !important;
-        border: 1px solid #000000 !important;
-        width: 10px !important;
-        height: 16px !important;
-    }
-    div[data-testid="stTickBarMin"],
-    div[data-testid="stTickBarMax"],
-    div[data-testid="stThumbValue"] {
-        color: #ffffff !important;
-    }
-    /* Tight border on plots & code blocks */
-    div[data-testid="stImage"],
-    div[data-testid="stPyplot"],
-    pre, code {
-        border: 1px solid #444444 !important;
-        background-color: #000000 !important;
-        color: #ffffff !important;
-    }
-    hr {
-        border: none;
-        border-top: 1px solid #444444;
-        margin: 0.75rem 0;
-    }
-    #MainMenu, footer, header { visibility: hidden; }
-    </style>
-    """,
-    unsafe_allow_html=True,
+
+@st.cache_resource
+def load_engine() -> SionnaSIEMEngine:
+    return SionnaSIEMEngine()
+
+
+engine = load_engine()
+
+st.title("6G Layer-1 Jamming Detector")
+st.caption(
+    f"NVIDIA Sionna (16-QAM OFDM, 14×128, 30 kHz SCS)  ·  "
+    f"Device: {engine.device}  ·  Store: SQLite (siem_events.db)"
 )
-
-# --- Header ---
-st.markdown("**`6G_L1_SIEM :: OFDM_DETECTOR_V1.0`** &nbsp; | &nbsp; `GRID: 14x128` &nbsp; | &nbsp; `MOD: 16-QAM` &nbsp; | &nbsp; `SCS: 30kHz`")
-st.markdown("---")
 
 # --- Sidebar Controls ---
-st.sidebar.markdown("**`[ TX / CHANNEL PARAMS ]`**")
-attack_type = st.sidebar.selectbox(
-    "ATTACK_VECTOR",
-    ["CLEAN", "BARRAGE", "PILOT", "NARROWBAND"],
+st.sidebar.header("Simulation")
+attack_type = st.sidebar.selectbox("Injected Attack", ATTACK_TYPES)
+snr_db = st.sidebar.slider("SNR (dB)", 0.0, 20.0, 10.0, 0.5)
+jsr_db = st.sidebar.slider("JSR (dB)", 0.0, 20.0, 10.0, 0.5)
+nb_width = st.sidebar.slider("Narrowband Width (subcarriers)", 4, 32, 16)
+seed = st.sidebar.number_input("Seed", value=42, step=1)
+
+st.sidebar.divider()
+st.sidebar.header("Detection Thresholds")
+spike_mult = st.sidebar.slider("Narrowband Spike (× Median)", 1.5, 5.0, 3.0, 0.1)
+pilot_thr = st.sidebar.slider("Pilot / Data Ratio", 1.2, 4.0, 2.2, 0.1)
+global_thr = st.sidebar.slider("Barrage Global Power", 1.2, 3.5, 1.8, 0.1)
+
+# --- Run Real Sionna Forward Pass ---
+res = engine.generate_and_detect(
+    attack_type=attack_type,
+    snr_db=snr_db,
+    jsr_db=jsr_db,
+    nb_width=nb_width,
+    seed=int(seed),
+    spike_mult=spike_mult,
+    pilot_thr=pilot_thr,
+    global_thr=global_thr,
 )
-snr_db = st.sidebar.slider("SNR (Eb/N0 dB)", 0, 16, 10)
-jsr_db = st.sidebar.slider("JSR (dB)", 0, 18, 10)
-nb_width = st.sidebar.slider("NB_WIDTH (subcarriers)", 4, 32, 16)
-seed = st.sidebar.number_input("RNG_SEED", value=42, step=1)
 
-# --- Simulate 14x128 OFDM Power Grid ---
-rng = np.random.default_rng(int(seed))
-n_sym, n_sc = 14, 128
-pilot_syms = [2, 11]
-
-noise_var = 10 ** (-snr_db / 10.0)
-jam_power = 10 ** (jsr_db / 10.0)
-grid = 1.0 + rng.normal(0, np.sqrt(noise_var), size=(n_sym, n_sc))
-grid = np.clip(grid, 0.05, None)
-
-nb_start = None
-if attack_type == "BARRAGE":
-    grid += rng.exponential(scale=jam_power * 0.4, size=(n_sym, n_sc))
-elif attack_type == "PILOT":
-    grid[pilot_syms, :] += rng.exponential(scale=jam_power * 0.8, size=(len(pilot_syms), n_sc))
-elif attack_type == "NARROWBAND":
-    nb_start = int(rng.integers(10, n_sc - nb_width - 10))
-    grid[:, nb_start : nb_start + nb_width] += rng.exponential(
-        scale=jam_power, size=(n_sym, nb_width)
-    )
-
-# --- Blind SIEM Detector ---
-sc_power = grid.mean(axis=0)
-median_sc = float(np.median(sc_power))
-threshold = 3.0 * median_sc
-jammed_lanes = np.where(sc_power > threshold)[0]
-
-data_mask = np.ones(n_sym, dtype=bool)
-data_mask[pilot_syms] = False
-pilot_power = float(grid[pilot_syms, :].mean())
-data_power = float(grid[data_mask, :].mean())
-global_mean = float(grid.mean())
-p_d_ratio = pilot_power / data_power
-
-if p_d_ratio > 2.2:
-    detected = "PILOT"
-    action = "FLAG_CHANNEL_EST"
-elif len(jammed_lanes) >= 3:
-    detected = "NARROWBAND"
-    action = f"NARROWBAND_ALERT ({len(jammed_lanes)} sc)"
-elif global_mean > 1.8:
-    detected = "BARRAGE"
-    action = "WIDEBAND_ALERT"
-else:
-    detected = "CLEAN"
-    action = "PASS"
-
-match_status = "MATCH" if detected == attack_type else "MISS"
-
-# --- Raw Telemetry Strip ---
+# --- Top Metrics ---
+is_match = res["ground_truth"] == res["detected"]
 c1, c2, c3, c4, c5 = st.columns(5)
-c1.metric("TX_INJECT", attack_type)
-c2.metric("RX_DETECT", detected)
-c3.metric("ACTION", action)
-c4.metric("PILOT/DATA", f"{p_d_ratio:.2f}x")
-c5.metric("GLOBAL_PWR", f"{global_mean:.2f}")
+c1.metric("Injected", res["ground_truth"])
+c2.metric("Detected", res["detected"], delta="Match" if is_match else "Mismatch")
+c3.metric("Pilot / Data Ratio", f"{res['pilot_data_ratio']:.2f}")
+c4.metric("Global Power", f"{res['global_pwr']:.2f}")
+c5.metric("Flagged Subcarriers", f"{len(res['flagged_lanes'])} / 128")
 
-# --- Black & White Matplotlib Plots ---
-plt.rcParams.update({
-    "font.family": "monospace",
-    "text.color": "#ffffff",
-    "axes.labelcolor": "#cccccc",
-    "axes.edgecolor": "#666666",
-    "xtick.color": "#aaaaaa",
-    "ytick.color": "#aaaaaa",
-    "figure.facecolor": "#000000",
-    "axes.facecolor": "#000000",
-})
+# --- Graphs ---
+g1, g2 = st.columns(2)
 
-col_left, col_right = st.columns(2)
-
-with col_left:
-    st.markdown("**`[ 01 ] RESOURCE_GRID_PWR (14 x 128)`**")
-    fig1, ax1 = plt.subplots(figsize=(6.4, 3.8))
-    im = ax1.imshow(grid, aspect="auto", origin="lower", cmap="gray")
-    ax1.set_xlabel("SUBCARRIER_IDX [0..127]")
-    ax1.set_ylabel("OFDM_SYM [0..13]")
-    for p in pilot_syms:
-        ax1.axhline(p, color="#ffffff", linestyle=":", linewidth=0.8, alpha=0.85)
+with g1:
+    st.subheader("OFDM Power Grid (14 × 128)")
+    fig1, ax1 = plt.subplots(figsize=(6.4, 3.6))
+    im = ax1.imshow(res["power_grid"], aspect="auto", origin="lower", cmap="inferno")
+    for p in PILOT_INDICES:
+        ax1.axhline(p, color="#ffffff", linestyle="--", linewidth=0.8, alpha=0.85)
+    ax1.set_xlabel("Subcarrier Index (0–127)")
+    ax1.set_ylabel("OFDM Symbol (0–13)")
     cbar = plt.colorbar(im, ax=ax1)
-    cbar.outline.set_edgecolor("#666666")
-    cbar.set_label("NORM_PWR", color="#cccccc")
-    cbar.ax.yaxis.set_tick_params(color="#aaaaaa")
-    plt.setp(plt.getp(cbar.ax.axes, "yticklabels"), color="#aaaaaa")
+    cbar.set_label("Power |y|²")
     fig1.tight_layout()
     st.pyplot(fig1)
+    plt.close(fig1)
 
-with col_right:
-    st.markdown("**`[ 02 ] SUBCARRIER_PWR vs 3x_MEDIAN`**")
-    fig2, ax2 = plt.subplots(figsize=(6.4, 3.8))
-    ax2.plot(sc_power, color="#ffffff", linewidth=1.0, label="SC_MEAN_PWR")
-    ax2.axhline(threshold, color="#888888", linestyle="--", linewidth=1.0, label=f"THR={threshold:.2f}")
-    if len(jammed_lanes) > 0:
+with g2:
+    st.subheader("Mean Power per Subcarrier")
+    fig2, ax2 = plt.subplots(figsize=(6.4, 3.6))
+    ax2.plot(res["sc_power"], color="#1f77b4", linewidth=1.2, label="Mean Power")
+    ax2.axhline(
+        res["threshold"],
+        color="#d62728",
+        linestyle="--",
+        linewidth=1.1,
+        label=f"Threshold ({spike_mult:.1f}× median)",
+    )
+    if res["flagged_lanes"]:
+        lanes = res["flagged_lanes"]
         ax2.scatter(
-            jammed_lanes,
-            sc_power[jammed_lanes],
-            color="#ffffff",
-            facecolor="none",
-            marker="s",
-            s=28,
-            linewidths=1.0,
+            lanes,
+            res["sc_power"][lanes],
+            color="#d62728",
+            s=18,
             zorder=5,
-            label=f"FLAGGED ({len(jammed_lanes)})",
+            label=f"Flagged ({len(lanes)})",
         )
-    ax2.grid(color="#222222", linewidth=0.6)
-    ax2.set_xlabel("SUBCARRIER_IDX [0..127]")
-    ax2.set_ylabel("MEAN_PWR")
-    ax2.legend(facecolor="#000000", edgecolor="#666666", fontsize=7.5)
+    ax2.set_ylim(bottom=0)
+    ax2.set_xlabel("Subcarrier Index (0–127)")
+    ax2.set_ylabel("Mean Power")
+    ax2.spines["top"].set_visible(False)
+    ax2.spines["right"].set_visible(False)
+    ax2.grid(True, alpha=0.25)
+    ax2.legend(fontsize=8, frameon=False)
     fig2.tight_layout()
     st.pyplot(fig2)
+    plt.close(fig2)
 
-# --- Raw SIEM Event Log ---
-st.markdown("**`[ 03 ] EVENT_LOG`**")
-lanes_str = str(jammed_lanes.tolist()[:12]) + ("..." if len(jammed_lanes) > 12 else "")
-st.code(
-    f"SEED={int(seed):04d} | TX={attack_type:<10} | RX={detected:<10} | VERDICT={match_status}\n"
-    f"SNR={snr_db:02d}dB | JSR={jsr_db:02d}dB | GLOBAL={global_mean:.3f} | MEDIAN={median_sc:.3f} | THR={threshold:.3f}\n"
-    f"PILOT_PWR={pilot_power:.3f} | DATA_PWR={data_power:.3f} | P/D_RATIO={p_d_ratio:.3f}x\n"
-    f"ACTION={action} | FLAGGED_SC_COUNT={len(jammed_lanes)} | FLAGGED_IDX={lanes_str}",
-    language="text",
-)
+# --- Actions ---
+st.divider()
+a1, a2, a3, _ = st.columns([1.2, 1.5, 1.0, 2.3])
+with a1:
+    if st.button("Log Current Event"):
+        log_event(res)
+        st.success("Logged to siem_events.db")
+with a2:
+    if st.button("Run 100-Frame Benchmark"):
+        with st.spinner("Running batched Sionna benchmark..."):
+            st.session_state["bench"] = engine.run_benchmark(
+                frames_per_class=25,
+                snr_db=snr_db,
+                jsr_db=jsr_db,
+                nb_width=nb_width,
+                seed=int(seed),
+                spike_mult=spike_mult,
+                pilot_thr=pilot_thr,
+                global_thr=global_thr,
+            )
+with a3:
+    if st.button("Clear Logs"):
+        clear_events()
+        st.rerun()
+
+if "bench" in st.session_state:
+    b = st.session_state["bench"]
+    st.subheader("100-Frame Benchmark (25 per class)")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Accuracy", f"{b['accuracy']:.1f}%")
+    m2.metric("Detection Rate (TPR)", f"{b['tpr']:.1f}%")
+    m3.metric("False-Positive Rate", f"{b['fpr']:.1f}%")
+    m4.metric("TP / FP / TN / FN", f"{b['tp']} / {b['fp']} / {b['tn']} / {b['fn']}")
+
+# --- SQLite Event Log ---
+st.subheader("Logged Events (SQLite)")
+summary = get_db_summary()
+if summary["total"] > 0:
+    st.caption(
+        f"Total logged: {summary['total']}  ·  "
+        f"Matches: {summary['matches']}  ·  "
+        f"Logged accuracy: {summary['accuracy']:.1f}%"
+    )
+    events = fetch_events(limit=100)
+    df = pd.DataFrame(events)
+    st.dataframe(df, width="stretch", hide_index=True)
+    st.download_button(
+        "Download CSV",
+        df.to_csv(index=False).encode("utf-8"),
+        file_name="6g_siem_events.csv",
+        mime="text/csv",
+    )
+else:
+    st.info("No events logged yet. Click **Log Current Event** to save detections to SQLite.")
