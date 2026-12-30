@@ -1,0 +1,112 @@
+{
+  "created_at_utc": "2026-12-30T09:36:54.551227+00:00",
+  "sim_mode": "independent_channel",
+  "seed": 42,
+  "samples_per_combo": 25,
+  "channels": [
+    "AWGN",
+    "RAYLEIGH",
+    "RICIAN"
+  ],
+  "classes": [
+    "CLEAN",
+    "BARRAGE",
+    "PILOT",
+    "NARROWBAND"
+  ],
+  "snr_values_db": [
+    0.0,
+    5.0,
+    10.0,
+    15.0,
+    20.0
+  ],
+  "jsr_values_db": [
+    -5.0,
+    0.0,
+    5.0,
+    10.0,
+    15.0
+  ],
+  "feature_names": [
+    "global_mean_power",
+    "global_std_power",
+    "pilot_data_ratio",
+    "median_sc_power",
+    "max_to_median_ratio",
+    "sc_power_variance",
+    "flagged_sc_ratio"
+  ],
+  "n_estimators": 100,
+  "max_depth": 10,
+  "train_samples": 1200,
+  "test_samples": 300,
+  "held_out_accuracy": 0.89,
+  "gini_importance": [
+    {
+      "feature": "pilot_data_ratio",
+      "importance": 0.3224137492303267
+    },
+    {
+      "feature": "median_sc_power",
+      "importance": 0.1660007394170794
+    },
+    {
+      "feature": "global_mean_power",
+      "importance": 0.12494966158687344
+    },
+    {
+      "feature": "max_to_median_ratio",
+      "importance": 0.11496317981441431
+    },
+    {
+      "feature": "sc_power_variance",
+      "importance": 0.09807847673286897
+    },
+    {
+      "feature": "flagged_sc_ratio",
+      "importance": 0.09097164717313154
+    },
+    {
+      "feature": "global_std_power",
+      "importance": 0.0826225460453057
+    }
+  ],
+  "permutation_importance": [
+    {
+      "feature": "pilot_data_ratio",
+      "importance_mean": 0.2883333333333334,
+      "importance_std": 0.013102162671355694
+    },
+    {
+      "feature": "max_to_median_ratio",
+      "importance_mean": 0.06266666666666668,
+      "importance_std": 0.01372750685464935
+    },
+    {
+      "feature": "median_sc_power",
+      "importance_mean": 0.05933333333333335,
+      "importance_std": 0.01638427430325935
+    },
+    {
+      "feature": "global_mean_power",
+      "importance_mean": 0.041,
+      "importance_std": 0.011742609969205696
+    },
+    {
+      "feature": "sc_power_variance",
+      "importance_mean": 0.035666666666666694,
+      "importance_std": 0.008171767114754161
+    },
+    {
+      "feature": "global_std_power",
+      "importance_mean": 0.028000000000000035,
+      "importance_std": 0.008844332774281064
+    },
+    {
+      "feature": "flagged_sc_ratio",
+      "importance_mean": 0.01033333333333335,
+      "importance_std": 0.004333333333333339
+    }
+  ]
+}
