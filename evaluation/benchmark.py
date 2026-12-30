@@ -35,7 +35,7 @@ def generate_eval_samples(
     frames_per_class: int = 50,
     seed: int = 123,
 ) -> list[tuple[dict[str, float], str]]:
-    """Generate unseen evaluation frames (different seed from training)."""
+    """Generate evaluation frames for a given channel and SNR."""
     rng = np.random.default_rng(seed)
     samples = []
 
@@ -101,13 +101,25 @@ def jsr_sweep(
     return results
 
 
+def _print_per_class(title: str, multiclass_res: dict) -> None:
+    print(f"  {title} Per-Class F1:")
+    per_class = multiclass_res.get("per_class", {})
+    for cls in CLASSES:
+        if cls in per_class:
+            c = per_class[cls]
+            print(
+                f"    {cls:10s} | P={c['precision']*100:5.1f}% | "
+                f"R={c['recall']*100:5.1f}% | F1={c['f1']*100:5.1f}%"
+            )
+
+
 def run_cli_benchmark() -> None:
     sim = OFDMSimulator()
     rule_det = RuleBasedDetector()
     rf_det = RandomForestDetector()
     rf_det.load()
 
-    print("=== CHANNEL COMPARISON (Unseen Seed=123, SNR=10 dB, JSR=-5..15 dB) ===")
+    print("=== 1. CHANNEL COMPARISON (Seed=123, SNR=10 dB, JSR=-5..15 dB) ===")
     for ch in CHANNELS:
         samples = generate_eval_samples(sim, channel_type=ch, frames_per_class=50, seed=123)
         r_res = evaluate_detector(rule_det, samples)
@@ -123,8 +135,21 @@ def run_cli_benchmark() -> None:
             f"| F1={m_res['binary']['f1']*100:5.1f}% | FPR={m_res['binary']['fpr']*100:5.1f}% "
             f"| MultiAcc={m_res['multiclass']['accuracy']*100:5.1f}% | {m_res['binary']['avg_latency_ms']:.4f} ms"
         )
+        _print_per_class("RF", m_res["multiclass"])
 
-    print("\n=== JSR SWEEP (RAYLEIGH, SNR=10 dB) ===")
+    print("\n=== 2. UNSEEN SNR GENERALISATION (RAYLEIGH, SNR outside 0..20 dB training range) ===")
+    for snr in (-5.0, 25.0):
+        samples = generate_eval_samples(sim, channel_type="RAYLEIGH", snr_db=snr, frames_per_class=40, seed=999)
+        r_res = evaluate_detector(rule_det, samples)
+        m_res = evaluate_detector(rf_det, samples)
+        print(
+            f"  SNR={snr:+4.0f} dB | Rule MultiAcc={r_res['multiclass']['accuracy']*100:5.1f}% "
+            f"(FPR={r_res['binary']['fpr']*100:4.1f}%) | "
+            f"RF MultiAcc={m_res['multiclass']['accuracy']*100:5.1f}% "
+            f"(FPR={m_res['binary']['fpr']*100:4.1f}%)"
+        )
+
+    print("\n=== 3. JSR SWEEP (RAYLEIGH, SNR=10 dB) ===")
     r_sweep = jsr_sweep(sim, rule_det, channel_type="RAYLEIGH")
     m_sweep = jsr_sweep(sim, rf_det, channel_type="RAYLEIGH")
     for rs, ms in zip(r_sweep, m_sweep):

@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -38,7 +40,16 @@ rule_det = RuleBasedDetector()
 rf_det = load_rf_detector()
 
 st.title("6G-WIDS — Wireless Intrusion Detection System")
-st.caption("Simulation-based OFDM physical-layer jamming detection (NVIDIA Sionna + SQLite + Random Forest).")
+st.caption(
+    "Interactive single-frame simulation of OFDM physical-layer jamming detection "
+    "(NVIDIA Sionna · Random Forest · Rule-Based Baseline · SQLite)."
+)
+
+if rf_det is None:
+    st.warning(
+        "Random Forest model not found at `models/random_forest_model/rf_wids.joblib`. "
+        "Run `python -m detection.ml_detector` to train it. Only `RULE_BASED` is available right now."
+    )
 
 tab_sim, tab_eval, tab_events = st.tabs([
     "Simulation & Detection",
@@ -54,16 +65,26 @@ with tab_sim:
 
     with col_cfg:
         st.subheader("Simulation Controls")
+        st.caption("Configure the simulated wireless environment and attack (ground truth is hidden from the detector).")
         channel_type = st.selectbox("Channel Model", CHANNELS, index=0)
         attack_type = st.selectbox("Injected Attack (Ground Truth)", CLASSES, index=0)
         snr_db = st.slider("SNR (dB)", 0.0, 25.0, 10.0, 1.0)
-        jsr_db = st.slider("JSR (dB)", -5.0, 20.0, 10.0, 1.0)
+        jsr_db = st.slider(
+            "JSR (dB)",
+            -5.0,
+            20.0,
+            10.0,
+            1.0,
+            disabled=(attack_type == "CLEAN"),
+        )
+
+        available_methods = ["RULE_BASED", "RANDOM_FOREST"] if rf_det is not None else ["RULE_BASED"]
         method = st.radio(
             "Detection Method",
-            ["RULE_BASED", "RANDOM_FOREST"],
-            index=0 if rf_det is None else 1,
+            available_methods,
+            index=len(available_methods) - 1,
         )
-        auto_log = st.checkbox("Auto-log intrusions to SQLite", value=True)
+        auto_log = st.checkbox("Auto-log detected intrusions to SQLite", value=True)
         run_btn = st.button("Simulate & Analyze Frame", type="primary", use_container_width=True)
 
     with col_vis:
@@ -77,7 +98,10 @@ with tab_sim:
             )[0]
             feats = extract_features(grid)
 
-            if method == "RANDOM_FOREST" and rf_det is not None:
+            if method == "RANDOM_FOREST":
+                if rf_det is None:
+                    st.error("Random Forest model is not loaded. Cannot run ML detection.")
+                    st.stop()
                 res = rf_det.predict(feats)
             else:
                 res = rule_det.predict(feats)
@@ -85,17 +109,19 @@ with tab_sim:
             if auto_log and res["binary_result"] == "INTRUSION DETECTED":
                 log_event(res, feats, channel_model=channel_type, ground_truth=attack_type)
 
-            # Result banner
+            # Clear visual separation: Detector Output vs. Simulation Ground Truth
+            st.markdown("#### Detector Output")
             m1, m2, m3, m4 = st.columns(4)
             m1.metric("Binary Status", res["binary_result"])
             m2.metric("Predicted Class", res["attack_type"])
-            m3.metric("Severity", res["severity"])
+            m3.metric("Heuristic Severity", res["severity"])
             conf_str = f"{res['confidence']*100:.1f}%" if res["confidence"] is not None else "N/A (Rule)"
-            m4.metric("Confidence", conf_str)
+            m4.metric("Tree Vote Share", conf_str)
 
+            match_label = "CORRECT" if res["attack_type"] == attack_type else "MISMATCH"
             st.caption(
-                f"Method: `{res['detection_method']}` | Latency: `{res['latency_ms']:.3f} ms` | "
-                f"Ground Truth (eval only): `{attack_type}`"
+                f"Method: `{res['detection_method']}` | Classifier Latency: `{res['latency_ms']:.3f} ms` | "
+                f"Evaluation Only — Ground Truth: `{attack_type}` ({match_label})"
             )
 
             # Heatmap + Subcarrier Power Plot
@@ -106,13 +132,13 @@ with tab_sim:
             for sym in PILOT_SYMBOLS:
                 ax1.axhline(sym, color="white", linestyle="--", linewidth=0.9, alpha=0.8)
             ax1.set_title(f"OFDM Power Grid (14x128) — {channel_type} / {attack_type}")
-            ax1.set_xlabel("Subcarrier Index")
-            ax1.set_ylabel("OFDM Symbol")
+            ax1.set_xlabel("Subcarrier Index (Frequency)")
+            ax1.set_ylabel("OFDM Symbol (Time)")
             fig.colorbar(im, ax=ax1, label="Power |y|^2")
 
             sc_mean = power.mean(axis=0)
             median_val = float(np.median(sc_mean))
-            thr = 3.0 * median_val
+            thr = 3.0 * (median_val + 1e-9)
             ax2.plot(sc_mean, color="steelblue", linewidth=1.2, label="Mean Subcarrier Power")
             ax2.axhline(thr, color="crimson", linestyle="--", linewidth=1.0, label=f"3x Median ({thr:.2f})")
             flagged = np.where(sc_mean > thr)[0]
@@ -127,8 +153,15 @@ with tab_sim:
             st.pyplot(fig)
             plt.close(fig)
 
-            with st.expander("Extracted Blind Features (Detector Inputs)"):
+            st.caption(
+                "**Left:** White dashed lines mark pilot symbols (2 and 11). Bright horizontal bands indicate "
+                "`PILOT` jamming; bright vertical bands indicate `NARROWBAND` jamming. "
+                "**Right:** Subcarriers exceeding 3× the median power are flagged as potential narrowband spikes."
+            )
+
+            with st.expander("CSI-Free Power-Domain Features (Detector Inputs)"):
                 st.json({k: round(v, 4) for k, v in feats.items()})
+                st.caption("Ground truth, SNR, and JSR are never passed into the detector.")
         else:
             st.info("Configure parameters on the left and click **Simulate & Analyze Frame**.")
 
@@ -137,8 +170,12 @@ with tab_sim:
 # ---------------------------------------------------------------------------
 with tab_eval:
     st.subheader("Rule-Based vs. Random Forest Benchmark")
+    st.caption(
+        "Evaluates both detectors on newly generated frames (`seed=123`) using the same SNR/JSR ranges "
+        "used during training. Latency reflects classifier prediction time only."
+    )
     eval_ch = st.selectbox("Evaluation Channel", CHANNELS, index=1, key="eval_ch")
-    if st.button("Run Benchmark (200 unseen frames + JSR sweep)"):
+    if st.button("Run Benchmark (200 frames + JSR sweep)", type="primary"):
         with st.spinner("Running benchmark..."):
             samples = generate_eval_samples(sim, channel_type=eval_ch, frames_per_class=50, seed=123)
             r_res = evaluate_detector(rule_det, samples)
@@ -150,7 +187,7 @@ with tab_eval:
                 "F1": f"{r_res['binary']['f1']*100:.1f}%",
                 "FPR": f"{r_res['binary']['fpr']*100:.1f}%",
                 "Multiclass Acc": f"{r_res['multiclass']['accuracy']*100:.1f}%",
-                "Latency (ms)": f"{r_res['binary']['avg_latency_ms']:.4f}",
+                "Classifier Latency (ms)": f"{r_res['binary']['avg_latency_ms']:.4f}",
             }]
             if m_res:
                 rows.append({
@@ -159,7 +196,7 @@ with tab_eval:
                     "F1": f"{m_res['binary']['f1']*100:.1f}%",
                     "FPR": f"{m_res['binary']['fpr']*100:.1f}%",
                     "Multiclass Acc": f"{m_res['multiclass']['accuracy']*100:.1f}%",
-                    "Latency (ms)": f"{m_res['binary']['avg_latency_ms']:.2f}",
+                    "Classifier Latency (ms)": f"{m_res['binary']['avg_latency_ms']:.2f}",
                 })
             st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
@@ -172,8 +209,8 @@ with tab_eval:
             ax_cm.set_yticks(range(len(CLASSES)))
             ax_cm.set_xticklabels(CLASSES, rotation=20, fontsize=8)
             ax_cm.set_yticklabels(CLASSES, fontsize=8)
-            ax_cm.set_xlabel("Predicted")
-            ax_cm.set_ylabel("Actual")
+            ax_cm.set_xlabel("Predicted Class")
+            ax_cm.set_ylabel("Actual Class")
             ax_cm.set_title(f"{label_title} Confusion Matrix ({eval_ch})")
             for i in range(len(CLASSES)):
                 for j in range(len(CLASSES)):
@@ -194,6 +231,11 @@ with tab_eval:
             plt.tight_layout()
             st.pyplot(fig2)
             plt.close(fig2)
+
+            st.caption(
+                "**Left:** Diagonal entries are correct predictions; off-diagonal entries show misclassifications. "
+                "**Right:** Higher JSR (stronger jamming relative to signal) generally increases detection rate."
+            )
 
 # ---------------------------------------------------------------------------
 # TAB 3: Event Management
