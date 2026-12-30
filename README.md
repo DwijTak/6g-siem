@@ -34,5 +34,5 @@ Full tables and analysis are in [`docs/RESULTS.md`](docs/RESULTS.md).
 - Install pinned dependencies: `pip install -r requirements-lock.txt`
 - Train Random Forest and save model + metadata: `python -m detection.ml_detector`
 - Run CLI benchmark (channels, unseen SNR, JSR sweep with FPR): `python -m evaluation.benchmark`
-- Run test suite (22/22 passing): `pytest -v`
+- Run test suite (28/28 passing): `pytest -v`
 - Launch 4-tab dashboard: `streamlit run dashboard/app.py`

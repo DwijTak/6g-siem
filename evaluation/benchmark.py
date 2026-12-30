@@ -66,6 +66,7 @@ def generate_eval_samples(
     jsr_values: tuple = (-5.0, 0.0, 5.0, 10.0, 15.0),
     frames_per_class: int = 50,
     seed: int = 123,
+    mode: str = "baseline",
 ) -> list[tuple[dict[str, float], str]]:
     """Generate balanced evaluation frames for a given channel and SNR."""
     rng = np.random.default_rng(seed)
@@ -79,6 +80,7 @@ def generate_eval_samples(
                 jsr_db=0.0,
                 channel_type=channel_type,
                 attack_type=attack,
+                mode=mode,
                 seed=int(rng.integers(0, 1_000_000)),
             )
             for i in range(frames_per_class):
@@ -92,6 +94,7 @@ def generate_eval_samples(
                     jsr_db=jsr,
                     channel_type=channel_type,
                     attack_type=attack,
+                    mode=mode,
                     seed=int(rng.integers(0, 1_000_000)),
                 )
                 for i in range(per_jsr):
@@ -109,6 +112,7 @@ def jsr_sweep(
     frames_per_attack: int = 20,
     clean_frames: int = 20,
     seed: int = 321,
+    mode: str = "baseline",
 ) -> list[dict]:
     """Measure TPR, FPR (using CLEAN frames), and per-attack TPR across JSR values."""
     rng = np.random.default_rng(seed)
@@ -121,6 +125,7 @@ def jsr_sweep(
         jsr_db=0.0,
         channel_type=channel_type,
         attack_type="CLEAN",
+        mode=mode,
         seed=int(rng.integers(0, 1_000_000)),
     )
     false_positives = 0
@@ -141,6 +146,7 @@ def jsr_sweep(
                 jsr_db=jsr,
                 channel_type=channel_type,
                 attack_type=attack,
+                mode=mode,
                 seed=int(rng.integers(0, 1_000_000)),
             )
             attack_detected = 0

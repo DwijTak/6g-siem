@@ -26,6 +26,7 @@ def build_dataset(
     snr_values: tuple = (0.0, 5.0, 10.0, 15.0, 20.0),
     jsr_values: tuple = (-5.0, 0.0, 5.0, 10.0, 15.0),
     seed: int = 42,
+    mode: str = "baseline",
 ) -> tuple[np.ndarray, np.ndarray]:
     """Generate a labelled feature dataset across channels, SNR, and JSR values.
 
@@ -47,6 +48,7 @@ def build_dataset(
                         jsr_db=jsr,
                         channel_type=channel,
                         attack_type=attack,
+                        mode=mode,
                         seed=int(rng.integers(0, 1_000_000)),
                     )
                     for i in range(per_jsr):
@@ -156,21 +158,28 @@ class RandomForestDetector:
         }
 
 
-def train_and_save_default_model() -> None:
-    """Train Random Forest on a stratified 80/20 split and save model + metadata."""
-    samples_per_combo = 25
-    snr_values = (0.0, 5.0, 10.0, 15.0, 20.0)
-    jsr_values = (-5.0, 0.0, 5.0, 10.0, 15.0)
-    seed = 42
+def train_and_save_model(
+    mode: str = "baseline",
+    model_path: str | Path = DEFAULT_MODEL_PATH,
+    meta_path: str | Path = DEFAULT_META_PATH,
+    seed: int = 42,
+    samples_per_combo: int = 25,
+    snr_values: tuple = (0.0, 5.0, 10.0, 15.0, 20.0),
+    jsr_values: tuple = (-5.0, 0.0, 5.0, 10.0, 15.0),
+) -> dict[str, Any]:
+    """Train Random Forest for a specific simulation mode and save model + metadata."""
+    model_path = Path(model_path)
+    meta_path = Path(meta_path)
 
     sim = OFDMSimulator()
-    print("Generating simulated dataset...")
+    print(f"Generating simulated dataset (mode={mode}, seed={seed})...")
     X, y = build_dataset(
         sim,
         samples_per_combo=samples_per_combo,
         snr_values=snr_values,
         jsr_values=jsr_values,
         seed=seed,
+        mode=mode,
     )
     print(f"Dataset shape: X={X.shape}, y={y.shape}")
 
@@ -178,8 +187,8 @@ def train_and_save_default_model() -> None:
         X, y, test_size=0.2, random_state=seed, stratify=y
     )
 
-    detector = RandomForestDetector(random_state=seed)
-    print("Training Random Forest...")
+    detector = RandomForestDetector(random_state=seed, model_path=model_path)
+    print(f"Training Random Forest (mode={mode})...")
     detector.train(X_train, y_train)
     detector.save()
 
@@ -189,6 +198,7 @@ def train_and_save_default_model() -> None:
 
     meta = {
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "sim_mode": mode,
         "seed": seed,
         "samples_per_combo": samples_per_combo,
         "channels": CHANNELS,
@@ -204,11 +214,11 @@ def train_and_save_default_model() -> None:
         "gini_importance": gini_imp,
         "permutation_importance": perm_imp,
     }
-    DEFAULT_META_PATH.parent.mkdir(parents=True, exist_ok=True)
-    DEFAULT_META_PATH.write_text(json.dumps(meta, indent=2))
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+    meta_path.write_text(json.dumps(meta, indent=2))
 
     print(f"Saved model to: {detector.model_path}")
-    print(f"Saved metadata to: {DEFAULT_META_PATH}")
+    print(f"Saved metadata to: {meta_path}")
     print(f"Held-out test accuracy (unseen 20%): {acc * 100:.2f}%")
     print("\nGini feature importances (model reliance, not causation):")
     for row in gini_imp:
@@ -216,6 +226,16 @@ def train_and_save_default_model() -> None:
     print("\nPermutation importances (accuracy drop when shuffled on held-out 20%):")
     for row in perm_imp:
         print(f"  {row['feature']:22s}: {row['importance_mean']:.3f} +/- {row['importance_std']:.3f}")
+    return meta
+
+
+def train_and_save_default_model() -> None:
+    """Train the baseline Random Forest model (preserves existing default paths)."""
+    train_and_save_model(
+        mode="baseline",
+        model_path=DEFAULT_MODEL_PATH,
+        meta_path=DEFAULT_META_PATH,
+    )
 
 
 if __name__ == "__main__":
