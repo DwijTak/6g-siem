@@ -1,4 +1,4 @@
-# 6G-WIDS — Wireless Intrusion Detection System
+# OFDM-WIDS — Wireless Intrusion Detection System
 
 A simulation-based research prototype for physical-layer RF jamming detection on a single-link OFDM system (`14 × 128` resource grid generated via **NVIDIA Sionna 2.x**).
 

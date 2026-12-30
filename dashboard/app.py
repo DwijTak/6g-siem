@@ -17,7 +17,7 @@ from evaluation.benchmark import ATTACK_CLASSES, compare_detectors, generate_eva
 from simulation.jamming_injector import PILOT_SYMBOLS
 from simulation.signal_simulator import OFDMSimulator
 
-st.set_page_config(page_title="6G-WIDS | Wireless Intrusion Detection", layout="wide")
+st.set_page_config(page_title="OFDM-WIDS | Wireless Intrusion Detection", layout="wide")
 init_db()
 
 
@@ -50,7 +50,7 @@ rule_det = RuleBasedDetector()
 rf_det = load_rf_detector()
 rf_meta = load_rf_metadata()
 
-st.title("6G-WIDS — Wireless Intrusion Detection System")
+st.title("OFDM-WIDS — Wireless Intrusion Detection System")
 st.caption(
     "Simulation-based single-link OFDM physical-layer jamming detection prototype "
     "(NVIDIA Sionna · Random Forest · Rule-Based Baseline · SQLite). "
