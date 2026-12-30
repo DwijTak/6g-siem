@@ -52,8 +52,19 @@ class OFDMSimulator:
         nb_start: int = 40,
         nb_width: int = 16,
         seed: int | None = None,
+        mode: str = "baseline",
+        jammer_channel_type: str | None = None,
     ) -> torch.Tensor:
-        """Return complex received OFDM grids of shape [batch_size, 14, 128]."""
+        """Return complex received OFDM grids of shape [batch_size, 14, 128].
+
+        mode="baseline" (default):
+            y(t) = h_s(t)*x(t) + n(t) + j(t)  (jamming added after legitimate channel)
+        mode="independent_channel":
+            y(t) = h_s(t)*x(t) + h_j(t)*j(t) + n(t)  (jammer passes through its own channel)
+        """
+        if mode not in ("baseline", "independent_channel"):
+            raise ValueError(f"Unsupported mode '{mode}'. Use 'baseline' or 'independent_channel'.")
+
         if seed is not None:
             torch.manual_seed(seed)
 
@@ -70,12 +81,32 @@ class OFDMSimulator:
             channel_type=channel_type,
             rician_k_db=rician_k_db,
         )
-        rx_jammed = inject_jamming(
-            rx_channel,
+
+        if mode == "baseline" or attack_type.upper() == "CLEAN":
+            return inject_jamming(
+                rx_channel,
+                attack_type=attack_type,
+                jsr_db=jsr_db,
+                nb_start=nb_start,
+                nb_width=nb_width,
+                pilot_symbols=self.pilot_symbols,
+            )
+
+        # Independent jammer channel: generate pure j(t) on zeros, pass through h_j(t)
+        # with negligible noise (snr_db=100.0) so AWGN n(t) is not double-counted.
+        jam_only = inject_jamming(
+            torch.zeros_like(tx_grid_2d),
             attack_type=attack_type,
             jsr_db=jsr_db,
             nb_start=nb_start,
             nb_width=nb_width,
             pilot_symbols=self.pilot_symbols,
         )
-        return rx_jammed
+        j_channel = jammer_channel_type or channel_type
+        jam_faded = apply_channel(
+            jam_only,
+            snr_db=100.0,
+            channel_type=j_channel,
+            rician_k_db=rician_k_db,
+        )
+        return rx_channel + jam_faded
