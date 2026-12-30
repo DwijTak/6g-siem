@@ -7,6 +7,9 @@ from evaluation.metrics import compute_binary_metrics, compute_multiclass_metric
 from simulation.signal_simulator import OFDMSimulator
 
 
+ATTACK_CLASSES = ["BARRAGE", "PILOT", "NARROWBAND"]
+
+
 def evaluate_detector(
     detector,
     samples: list[tuple[dict[str, float], str]],
@@ -27,6 +30,35 @@ def evaluate_detector(
     }
 
 
+def compare_detectors(
+    rule_detector,
+    ml_detector,
+    samples: list[tuple[dict[str, float], str]],
+) -> list[dict]:
+    """Compare Rule-Based and Random Forest detectors on the exact same frames."""
+    rows = []
+    for name, det in [("RULE_BASED", rule_detector), ("RANDOM_FOREST", ml_detector)]:
+        res = evaluate_detector(det, samples)
+        b = res["binary"]
+        m = res["multiclass"]
+        rows.append(
+            {
+                "detector": name,
+                "binary_accuracy": b["accuracy"],
+                "precision": b["precision"],
+                "recall": b["recall"],
+                "f1": b["f1"],
+                "fpr": b["fpr"],
+                "multiclass_accuracy": m["accuracy"],
+                "macro_f1": m["macro_f1"],
+                "avg_latency_ms": b["avg_latency_ms"],
+                "confusion_matrix": m["confusion_matrix"],
+                "labels": m["labels"],
+            }
+        )
+    return rows
+
+
 def generate_eval_samples(
     sim: OFDMSimulator,
     channel_type: str,
@@ -35,7 +67,7 @@ def generate_eval_samples(
     frames_per_class: int = 50,
     seed: int = 123,
 ) -> list[tuple[dict[str, float], str]]:
-    """Generate evaluation frames for a given channel and SNR."""
+    """Generate balanced evaluation frames for a given channel and SNR."""
     rng = np.random.default_rng(seed)
     samples = []
 
@@ -75,15 +107,34 @@ def jsr_sweep(
     snr_db: float = 10.0,
     jsr_values: tuple = (-5.0, 0.0, 5.0, 10.0, 15.0),
     frames_per_attack: int = 20,
+    clean_frames: int = 20,
     seed: int = 321,
 ) -> list[dict]:
-    """Measure binary Detection Rate (TPR) across increasing JSR values."""
+    """Measure TPR, FPR (using CLEAN frames), and per-attack TPR across JSR values."""
     rng = np.random.default_rng(seed)
     results = []
+
+    # Generate CLEAN frames once for fair FPR measurement at this channel/SNR
+    clean_batch = sim.generate_batch(
+        batch_size=clean_frames,
+        snr_db=snr_db,
+        jsr_db=0.0,
+        channel_type=channel_type,
+        attack_type="CLEAN",
+        seed=int(rng.integers(0, 1_000_000)),
+    )
+    false_positives = 0
+    for i in range(clean_frames):
+        res = detector.predict(extract_features(clean_batch[i]))
+        if res["binary_result"] == "INTRUSION DETECTED":
+            false_positives += 1
+    fpr = false_positives / clean_frames if clean_frames > 0 else 0.0
+
     for jsr in jsr_values:
         detected = 0
         total = 0
-        for attack in ["BARRAGE", "PILOT", "NARROWBAND"]:
+        per_attack_tpr = {}
+        for attack in ATTACK_CLASSES:
             batch = sim.generate_batch(
                 batch_size=frames_per_attack,
                 snr_db=snr_db,
@@ -92,12 +143,22 @@ def jsr_sweep(
                 attack_type=attack,
                 seed=int(rng.integers(0, 1_000_000)),
             )
+            attack_detected = 0
             for i in range(frames_per_attack):
                 res = detector.predict(extract_features(batch[i]))
                 if res["binary_result"] == "INTRUSION DETECTED":
                     detected += 1
+                    attack_detected += 1
                 total += 1
-        results.append({"jsr_db": jsr, "detection_rate": detected / total})
+            per_attack_tpr[attack] = attack_detected / frames_per_attack
+        results.append(
+            {
+                "jsr_db": jsr,
+                "detection_rate": detected / total,
+                "fpr": fpr,
+                "per_attack_tpr": per_attack_tpr,
+            }
+        )
     return results
 
 
@@ -137,7 +198,7 @@ def run_cli_benchmark() -> None:
         )
         _print_per_class("RF", m_res["multiclass"])
 
-    print("\n=== 2. UNSEEN SNR GENERALISATION (RAYLEIGH, SNR outside 0..20 dB training range) ===")
+    print("\n=== 2. UNSEEN SNR GENERALISATION (RAYLEIGH, outside 0..20 dB training range) ===")
     for snr in (-5.0, 25.0):
         samples = generate_eval_samples(sim, channel_type="RAYLEIGH", snr_db=snr, frames_per_class=40, seed=999)
         r_res = evaluate_detector(rule_det, samples)
@@ -149,14 +210,17 @@ def run_cli_benchmark() -> None:
             f"(FPR={m_res['binary']['fpr']*100:4.1f}%)"
         )
 
-    print("\n=== 3. JSR SWEEP (RAYLEIGH, SNR=10 dB) ===")
+    print("\n=== 3. JSR SWEEP WITH FPR & PER-ATTACK TPR (RAYLEIGH, SNR=10 dB) ===")
     r_sweep = jsr_sweep(sim, rule_det, channel_type="RAYLEIGH")
     m_sweep = jsr_sweep(sim, rf_det, channel_type="RAYLEIGH")
     for rs, ms in zip(r_sweep, m_sweep):
         print(
             f"  JSR={rs['jsr_db']:+4.0f} dB | "
-            f"Rule TPR={rs['detection_rate']*100:5.1f}% | "
-            f"RF TPR={ms['detection_rate']*100:5.1f}%"
+            f"Rule TPR={rs['detection_rate']*100:5.1f}% (FPR={rs['fpr']*100:4.1f}%) | "
+            f"RF TPR={ms['detection_rate']*100:5.1f}% (FPR={ms['fpr']*100:4.1f}%) | "
+            f"RF [B={ms['per_attack_tpr']['BARRAGE']*100:4.0f}% "
+            f"P={ms['per_attack_tpr']['PILOT']*100:4.0f}% "
+            f"N={ms['per_attack_tpr']['NARROWBAND']*100:4.0f}%]"
         )
 
 
