@@ -102,14 +102,14 @@ def jsr_sweep(
 
 
 def _print_per_class(title: str, multiclass_res: dict) -> None:
-    print(f"  {title} Per-Class F1:")
-    per_class = multiclass_res.get("per_class", {})
+    print(f"  {title} Per-Class Breakdown (macro F1={multiclass_res['macro_f1']*100:.1f}%):")
+    report = multiclass_res.get("report", {})
     for cls in CLASSES:
-        if cls in per_class:
-            c = per_class[cls]
+        if cls in report:
+            c = report[cls]
             print(
                 f"    {cls:10s} | P={c['precision']*100:5.1f}% | "
-                f"R={c['recall']*100:5.1f}% | F1={c['f1']*100:5.1f}%"
+                f"R={c['recall']*100:5.1f}% | F1={c['f1-score']*100:5.1f}%"
             )
 
 
