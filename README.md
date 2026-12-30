@@ -1,95 +1,38 @@
-# 6G-WIDS — Simulation-Based OFDM Wireless Intrusion Detection System
+# 6G-WIDS — Wireless Intrusion Detection System
 
-An interactive research prototype exploring **OFDM physical-layer RF jamming detection** using **NVIDIA Sionna**, **PyTorch**, **Scikit-learn (Random Forest)**, **SQLite**, and **Streamlit**.
+A simulation-based research prototype for physical-layer RF jamming detection on a single-link OFDM system (`14 × 128` resource grid generated via **NVIDIA Sionna 2.x**).
 
-> **Scope note:** This is not a live 6G network or a 6G standard implementation. It simulates a single-link OFDM physical layer across AWGN, Rayleigh, and Rician fading channels to study jamming detection techniques relevant to next-generation wireless security.
+> **Scope note:** All results are generated from controlled OFDM simulations—not live wireless or SDR captures.
 
 ## Key Features
+- **Sionna OFDM Simulator (`simulation/`):** Supports `AWGN`, `RAYLEIGH`, and `RICIAN` fading channels with four traffic classes (`CLEAN`, `BARRAGE`, `PILOT`, `NARROWBAND`), deterministic seeding (`torch` + `sionna_config.seed`), and two channel modes:
+  - `baseline`: `y(t) = h_s(t)x(t) + n(t) + j(t)`
+  - `independent_channel`: `y(t) = h_s(t)x(t) + h_j(t)j(t) + n(t)`
+- **CSI-Free Detection (`detection/`):** Extracts 7 power-domain features (no ground truth, SNR, or JSR passed to detectors) and compares:
+  - **Rule-Based Baseline (`RULE_BASED`):** Configurable threshold detector (`confidence=None`).
+  - **Random Forest (`RANDOM_FOREST`):** Trained with Gini and permutation feature importance plus a reproducibility sidecar (`models/random_forest_model/rf_wids_meta.json`).
+- **Evaluation (`evaluation/`):** Per-class precision/recall/F1, unseen-SNR generalisation (`-5 dB`, `+25 dB`), JSR sweep measuring **both TPR and FPR**, and `compare_detectors()`.
+- **4-Tab Streamlit Dashboard (`dashboard/app.py`):** **A. Simulation**, **B. Detection**, **C. Performance**, and **D. Event Management** (SQLite persistence).
 
-- **3-Layer Architecture:** Clean separation between **Simulation** (`simulation/`), **Detection** (`detection/`), and **Frontend / Storage** (`dashboard/app.py`, `database/`).
-- **Attack Scenarios:** `CLEAN`, `BARRAGE`, `PILOT` (symbols 2 and 11), and `NARROWBAND` (contiguous subcarrier spike).
-- **Channel Models:** `AWGN`, `RAYLEIGH` (non-LoS), and `RICIAN` (LoS + scatter, K = 6 dB).
-- **CSI-Free Power-Domain Features:** Extracts 7 observable power features from each 14x128 OFDM resource grid without accessing ground-truth labels, SNR, or JSR.
-- **Dual Detectors:**
-  - **Rule-Based Baseline** (configurable thresholds, ultra-low latency, no fabricated confidence).
-  - **Random Forest Classifier** (trained on `SNR = 0..20 dB`, `JSR = -5..15 dB` across all three channels; confidence reported as tree vote agreement).
-- **Honest Streamlit Dashboard:** Single-frame simulation heatmap, subcarrier spike plot, visible separation of ground truth vs. detector output, benchmark runner, and SQLite intrusion event log with status tracking (`NEW` -> `ACKNOWLEDGED` -> `RESOLVED`).
+## Verified Snapshot Results
+- **Held-out 80/20 split (`1500` frames, `seed=42`):** `89.00%` accuracy (`pilot_data_ratio` top feature: `0.320` Gini / `0.293 ± 0.016` permutation).
+- **Channel benchmark (`seed=123`, `SNR=10 dB`, `JSR=-5..15 dB`):**
+  - **AWGN:** Rule `75.0%` (`0.0%` FPR) vs. RF `95.5%` (`0.0%` FPR)
+  - **Rayleigh:** Rule `75.0%` (`0.0%` FPR) vs. RF `91.0%` (`14.0%` FPR)
+  - **Rician:** Rule `75.0%` (`0.0%` FPR) vs. RF `89.0%` (`16.0%` FPR)
 
-## Verified Benchmark Results
+Full tables and analysis are in [`docs/RESULTS.md`](docs/RESULTS.md).
 
-Evaluated via `python -m evaluation.benchmark` on **200 frames per channel** (`SNR = 10 dB`, `JSR = -5..15 dB`, `seed = 123`):
+## Documentation & Config
+- [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) — Attacker/defender profile, assumptions, and explicit limitations
+- [`docs/METHODOLOGY.md`](docs/METHODOLOGY.md) — Architecture, signal models, and feature pipeline
+- [`docs/RESULTS.md`](docs/RESULTS.md) — Verified benchmarks, feature importances, and JSR/SNR sweeps
+- [`configs/default_experiment.json`](configs/default_experiment.json) — Default simulation, training, and rule-threshold parameters
+- [`requirements-lock.txt`](requirements-lock.txt) — Exact pinned Python environment versions
 
-| Channel | Detector | Binary Acc | Binary F1 | FPR | Multiclass Acc | Classifier Latency |
-|---|---|---|---|---|---|---|
-| **AWGN** | Rule-Based | 75.0% | 80.0% | 0.0% | 75.0% | 0.0003 ms |
-| **AWGN** | Random Forest | 96.5% | 97.6% | 0.0% | 95.0% | 45.00 ms |
-| **RAYLEIGH** | Rule-Based | 75.0% | 80.0% | 0.0% | 75.0% | 0.0003 ms |
-| **RAYLEIGH** | Random Forest | 95.5% | 97.0% | 8.0% | 93.5% | 42.35 ms |
-| **RICIAN** | Rule-Based | 75.5% | 80.5% | 0.0% | 75.5% | 0.0004 ms |
-| **RICIAN** | Random Forest | 91.0% | 93.8% | 10.0% | 90.5% | 40.69 ms |
-
-### Random Forest Per-Class F1 Breakdown
-
-| Channel | Macro F1 | `CLEAN` | `BARRAGE` | `PILOT` | `NARROWBAND` |
-|---|---|---|---|---|---|
-| **AWGN** | 95.0% | 93.5% | 94.7% | 100.0% | 91.8% |
-| **RAYLEIGH** | 93.5% | 91.1% | 96.9% | 97.0% | 89.1% |
-| **RICIAN** | 90.7% | 83.3% | 93.6% | 100.0% | 85.7% |
-
-### Unseen-SNR Generalisation (Rayleigh, outside `0..20 dB` training range)
-
-| SNR | Rule-Based MultiAcc (FPR) | Random Forest MultiAcc (FPR) |
-|---|---|---|
-| **-5 dB** | 45.0% (100.0% FPR) | 51.9% (100.0% FPR) |
-| **+25 dB** | 76.2% (0.0% FPR) | 86.9% (5.0% FPR) |
-
-### JSR Sweep — Weak Jamming Sensitivity (Rayleigh, `SNR = 10 dB`)
-
-| JSR (dB) | Rule-Based TPR | Random Forest TPR |
-|---|---|---|
-| **-5 dB** | 0.0% | 83.3% |
-| **0 dB** | 33.3% | 98.3% |
-| **+5 dB** | 100.0% | 100.0% |
-| **+10 dB** | 100.0% | 100.0% |
-| **+15 dB** | 100.0% | 100.0% |
-
-## Project Structure
-
-- `simulation/` — Sionna OFDM generator, AWGN/Rayleigh/Rician channels, jamming injector
-- `detection/` — 7-feature extractor, `RuleBasedDetector`, `RandomForestDetector`
-- `evaluation/` — Binary/multiclass metrics and CLI benchmark suite
-- `database/` — SQLite event logging and status updates
-- `dashboard/` — Streamlit UI (Simulation, Evaluation, Event Management)
-- `models/` — Saved Random Forest model (`rf_wids.joblib`)
-- `tests/` — 17 unit tests (simulation, detection, storage)
-
-## How to Use
-
-1. **Setup Environment:**
-   `git clone https://github.com/DwijTak/6g-wids.git && cd 6g-wids && python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt`
-2. **Train the Random Forest Model (if `rf_wids.joblib` is missing):**
-   `python -m detection.ml_detector`
-3. **Run the CLI Benchmark:**
-   `python -m evaluation.benchmark`
-4. **Run All 17 Unit Tests:**
-   `pytest -v`
-5. **Launch the Streamlit Dashboard:**
-   `streamlit run dashboard/app.py`
-   - **Simulation & Detection tab:** Pick a channel, attack type, SNR, and JSR, choose `RULE_BASED` or `RANDOM_FOREST`, and click **Simulate & Analyze Frame** to inspect the OFDM power heatmap, subcarrier spike plot, and CSI-free feature inputs.
-   - **Performance Evaluation tab:** Run a fresh 200-frame benchmark on any channel to view the confusion matrix and JSR sweep curve.
-   - **Event Management tab:** Filter logged intrusions in SQLite and update their status (`NEW` -> `ACKNOWLEDGED` -> `RESOLVED`).
-
-## Known Limitations
-
-- **Low-SNR noise confusion (`-5 dB`):** Both detectors rely solely on power-domain statistics. When background noise power exceeds signal power, noise mimics `BARRAGE` jamming and triggers `100.0%` false positives.
-- **Independent fading elements:** Rayleigh and Rician channels apply independent per-element fading rather than correlated multipath delay profiles, which can differ from real outdoor propagation.
-- **Single-frame simulation only:** The dashboard processes one simulated frame at a time and does not ingest live SDR/RF streams or real 6G hardware data.
-- **Rule-Based blind spot at weak JSR:** At `-5 dB` JSR on Rayleigh, the rule-based baseline detects `0.0%` of attacks (vs. `83.3%` for Random Forest), though it maintains `0.0%` FPR at normal SNR.
-
-## Future Implementation
-
-- **Unseen-channel generalisation:** Train exclusively on `AWGN` and evaluate on `RAYLEIGH` / `RICIAN` to measure true cross-channel robustness.
-- **Spectral & phase-aware features:** Add cyclostationary, kurtosis, or phase-domain features (or a lightweight 1D/2D CNN on the raw spectrogram) to eliminate the `-5 dB` SNR noise-jamming confusion.
-- **Correlated multipath channels:** Upgrade from independent per-element fading to realistic time-frequency correlated channel models (e.g., Sionna TDL/CDL profiles).
-- **Streaming / SDR integration:** Extend the pipeline from single-frame simulation to continuous sliding-window detection on live IQ captures or software-defined radio (SDR) feeds.
-- **Automated mitigation hints:** Recommend adaptive responses (e.g., pilot hopping or subcarrier nulling) alongside event logging when sustained jamming is detected.
+## Quickstart
+- Install pinned dependencies: `pip install -r requirements-lock.txt`
+- Train Random Forest and save model + metadata: `python -m detection.ml_detector`
+- Run CLI benchmark (channels, unseen SNR, JSR sweep with FPR): `python -m evaluation.benchmark`
+- Run test suite (22/22 passing): `pytest -v`
+- Launch 4-tab dashboard: `streamlit run dashboard/app.py`
