@@ -1,10 +1,13 @@
+import json
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import joblib
 import numpy as np
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.inspection import permutation_importance
 from sklearn.model_selection import train_test_split
 
 from detection.feature_extractor import FEATURE_NAMES, extract_features, features_to_vector
@@ -14,6 +17,7 @@ from simulation.signal_simulator import OFDMSimulator
 CLASSES = ["CLEAN", "BARRAGE", "PILOT", "NARROWBAND"]
 CHANNELS = ["AWGN", "RAYLEIGH", "RICIAN"]
 DEFAULT_MODEL_PATH = Path("models/random_forest_model/rf_wids.joblib")
+DEFAULT_META_PATH = Path("models/random_forest_model/rf_wids_meta.json")
 
 
 def build_dataset(
@@ -86,6 +90,46 @@ class RandomForestDetector:
         self.model = joblib.load(self.model_path)
         self.is_trained = True
 
+    def get_feature_importance(self) -> list[dict[str, Any]]:
+        """Return sorted Gini impurity feature importances (reliance, not causation)."""
+        if not self.is_trained:
+            raise RuntimeError("RandomForestDetector is not trained or loaded yet.")
+        rows = [
+            {"feature": name, "importance": float(imp)}
+            for name, imp in zip(FEATURE_NAMES, self.model.feature_importances_)
+        ]
+        return sorted(rows, key=lambda r: -r["importance"])
+
+    def get_permutation_importance(
+        self,
+        X_val: np.ndarray,
+        y_val: np.ndarray,
+        n_repeats: int = 10,
+        random_state: int = 42,
+    ) -> list[dict[str, Any]]:
+        """Return sorted permutation importances measured on held-out validation data."""
+        if not self.is_trained:
+            raise RuntimeError("RandomForestDetector is not trained or loaded yet.")
+        result = permutation_importance(
+            self.model,
+            X_val,
+            y_val,
+            n_repeats=n_repeats,
+            random_state=random_state,
+            n_jobs=-1,
+        )
+        rows = [
+            {
+                "feature": name,
+                "importance_mean": float(mean),
+                "importance_std": float(std),
+            }
+            for name, mean, std in zip(
+                FEATURE_NAMES, result.importances_mean, result.importances_std
+            )
+        ]
+        return sorted(rows, key=lambda r: -r["importance_mean"])
+
     def predict(self, features: dict[str, float]) -> dict[str, Any]:
         """Classify a single frame from its extracted features dict."""
         if not self.is_trained:
@@ -113,27 +157,65 @@ class RandomForestDetector:
 
 
 def train_and_save_default_model() -> None:
-    """Train Random Forest on a stratified 80/20 split and save to disk."""
+    """Train Random Forest on a stratified 80/20 split and save model + metadata."""
+    samples_per_combo = 25
+    snr_values = (0.0, 5.0, 10.0, 15.0, 20.0)
+    jsr_values = (-5.0, 0.0, 5.0, 10.0, 15.0)
+    seed = 42
+
     sim = OFDMSimulator()
     print("Generating simulated dataset...")
-    X, y = build_dataset(sim, samples_per_combo=25, seed=42)
+    X, y = build_dataset(
+        sim,
+        samples_per_combo=samples_per_combo,
+        snr_values=snr_values,
+        jsr_values=jsr_values,
+        seed=seed,
+    )
     print(f"Dataset shape: X={X.shape}, y={y.shape}")
 
     X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.2, random_state=42, stratify=y
+        X, y, test_size=0.2, random_state=seed, stratify=y
     )
 
-    detector = RandomForestDetector()
+    detector = RandomForestDetector(random_state=seed)
     print("Training Random Forest...")
     detector.train(X_train, y_train)
     detector.save()
 
     acc = float((detector.model.predict(X_test) == y_test).mean())
+    gini_imp = detector.get_feature_importance()
+    perm_imp = detector.get_permutation_importance(X_test, y_test)
+
+    meta = {
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "seed": seed,
+        "samples_per_combo": samples_per_combo,
+        "channels": CHANNELS,
+        "classes": CLASSES,
+        "snr_values_db": list(snr_values),
+        "jsr_values_db": list(jsr_values),
+        "feature_names": list(FEATURE_NAMES),
+        "n_estimators": detector.model.n_estimators,
+        "max_depth": detector.model.max_depth,
+        "train_samples": int(len(X_train)),
+        "test_samples": int(len(X_test)),
+        "held_out_accuracy": acc,
+        "gini_importance": gini_imp,
+        "permutation_importance": perm_imp,
+    }
+    DEFAULT_META_PATH.parent.mkdir(parents=True, exist_ok=True)
+    DEFAULT_META_PATH.write_text(json.dumps(meta, indent=2))
+
     print(f"Saved model to: {detector.model_path}")
+    print(f"Saved metadata to: {DEFAULT_META_PATH}")
     print(f"Held-out test accuracy (unseen 20%): {acc * 100:.2f}%")
-    print("\nFeature importances:")
-    for name, imp in sorted(zip(FEATURE_NAMES, detector.model.feature_importances_), key=lambda x: -x[1]):
-        print(f"  {name:22s}: {imp:.3f}")
+    print("\nGini feature importances (model reliance, not causation):")
+    for row in gini_imp:
+        print(f"  {row['feature']:22s}: {row['importance']:.3f}")
+    print("\nPermutation importances (accuracy drop when shuffled on held-out 20%):")
+    for row in perm_imp:
+        print(f"  {row['feature']:22s}: {row['importance_mean']:.3f} +/- {row['importance_std']:.3f}")
 
 
 if __name__ == "__main__":

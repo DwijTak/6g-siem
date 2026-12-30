@@ -1,0 +1,111 @@
+{
+  "created_at_utc": "2026-12-30T08:43:23.973467+00:00",
+  "seed": 42,
+  "samples_per_combo": 25,
+  "channels": [
+    "AWGN",
+    "RAYLEIGH",
+    "RICIAN"
+  ],
+  "classes": [
+    "CLEAN",
+    "BARRAGE",
+    "PILOT",
+    "NARROWBAND"
+  ],
+  "snr_values_db": [
+    0.0,
+    5.0,
+    10.0,
+    15.0,
+    20.0
+  ],
+  "jsr_values_db": [
+    -5.0,
+    0.0,
+    5.0,
+    10.0,
+    15.0
+  ],
+  "feature_names": [
+    "global_mean_power",
+    "global_std_power",
+    "pilot_data_ratio",
+    "median_sc_power",
+    "max_to_median_ratio",
+    "sc_power_variance",
+    "flagged_sc_ratio"
+  ],
+  "n_estimators": 100,
+  "max_depth": 10,
+  "train_samples": 1200,
+  "test_samples": 300,
+  "held_out_accuracy": 0.89,
+  "gini_importance": [
+    {
+      "feature": "pilot_data_ratio",
+      "importance": 0.32018889450927657
+    },
+    {
+      "feature": "median_sc_power",
+      "importance": 0.14495711715291199
+    },
+    {
+      "feature": "max_to_median_ratio",
+      "importance": 0.14477454100357823
+    },
+    {
+      "feature": "global_mean_power",
+      "importance": 0.11484773810259111
+    },
+    {
+      "feature": "flagged_sc_ratio",
+      "importance": 0.10091126673722133
+    },
+    {
+      "feature": "global_std_power",
+      "importance": 0.08782129640410846
+    },
+    {
+      "feature": "sc_power_variance",
+      "importance": 0.08649914609031241
+    }
+  ],
+  "permutation_importance": [
+    {
+      "feature": "pilot_data_ratio",
+      "importance_mean": 0.2926666666666667,
+      "importance_std": 0.01597219806761459
+    },
+    {
+      "feature": "median_sc_power",
+      "importance_mean": 0.09066666666666667,
+      "importance_std": 0.010934146311237824
+    },
+    {
+      "feature": "max_to_median_ratio",
+      "importance_mean": 0.0676666666666667,
+      "importance_std": 0.01085766498326822
+    },
+    {
+      "feature": "flagged_sc_ratio",
+      "importance_mean": 0.03666666666666667,
+      "importance_std": 0.010645812948447545
+    },
+    {
+      "feature": "sc_power_variance",
+      "importance_mean": 0.030666666666666665,
+      "importance_std": 0.011333333333333334
+    },
+    {
+      "feature": "global_mean_power",
+      "importance_mean": 0.029666666666666664,
+      "importance_std": 0.010049875621120872
+    },
+    {
+      "feature": "global_std_power",
+      "importance_mean": 0.027666666666666662,
+      "importance_std": 0.009780933834080791
+    }
+  ]
+}
