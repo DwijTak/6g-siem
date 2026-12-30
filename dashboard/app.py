@@ -357,6 +357,81 @@ with tab_perf:
     else:
         st.info("Run `python -m detection.ml_detector` to generate `rf_wids_meta.json` and view feature importances.")
 
+    st.divider()
+    st.markdown("#### Multi-Seed Validation & Feature Ablation (Phase 3)")
+    val_path = Path("docs/validation_results.json")
+    if val_path.exists():
+        import json as _json
+        val_data = _json.loads(val_path.read_text())
+
+        # Multi-seed summary metrics
+        ms = val_data.get("multi_seed", {})
+        if ms and "summary" in ms:
+            st.caption(
+                f"5-seed stability on `mode={ms.get('mode', 'baseline')}` "
+                f"(seeds: `{ms.get('seeds', [])}`)"
+            )
+            s = ms["summary"]
+            c1, c2, c3, c4, c5 = st.columns(5)
+            c1.metric("Accuracy", f"{s['accuracy']['mean']*100:.2f}%", f"±{s['accuracy']['std']*100:.2f}%")
+            c2.metric("Precision", f"{s['precision']['mean']*100:.2f}%", f"±{s['precision']['std']*100:.2f}%")
+            c3.metric("Recall", f"{s['recall']['mean']*100:.2f}%", f"±{s['recall']['std']*100:.2f}%")
+            c4.metric("Macro F1", f"{s['macro_f1']['mean']*100:.2f}%", f"±{s['macro_f1']['std']*100:.2f}%")
+            c5.metric("FPR", f"{s['fpr']['mean']*100:.2f}%", f"±{s['fpr']['std']*100:.2f}%")
+
+            if "runs" in ms:
+                st.dataframe(
+                    [
+                        {
+                            "Seed": r["seed"],
+                            "Accuracy (%)": round(r["accuracy"] * 100, 2),
+                            "Precision (%)": round(r["precision"] * 100, 2),
+                            "Recall (%)": round(r["recall"] * 100, 2),
+                            "Macro F1 (%)": round(r["macro_f1"] * 100, 2),
+                            "FPR (%)": round(r["fpr"] * 100, 2),
+                        }
+                        for r in ms["runs"]
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+        # Feature ablation bar chart + table
+        abl = val_data.get("feature_ablation", [])
+        if abl:
+            st.markdown("##### Leave-One-Feature-Out Ablation (`seed=42`)")
+            st.caption("Accuracy change (percentage points) when each feature is removed and the model is retrained.")
+            rows_no_base = [r for r in abl if r["removed"] != "NONE (all 7)"]
+            labels_a = [r["removed"] for r in rows_no_base]
+            deltas_a = [r["delta_acc"] * 100 for r in rows_no_base]
+            colors_a = ["#d9534f" if d < 0 else "#5cb85c" for d in deltas_a]
+
+            fig_a, ax_a = plt.subplots(figsize=(7.0, 3.0))
+            ax_a.barh(labels_a[::-1], deltas_a[::-1], color=colors_a[::-1])
+            ax_a.axvline(0.0, color="gray", linewidth=0.9, linestyle="--")
+            ax_a.set_xlabel("Accuracy Change vs. All 7 Features (pp)")
+            ax_a.set_title("Feature Ablation Impact")
+            plt.tight_layout()
+            st.pyplot(fig_a)
+            plt.close(fig_a)
+
+            st.dataframe(
+                [
+                    {
+                        "Removed Feature": r["removed"],
+                        "Accuracy (%)": round(r["accuracy"] * 100, 2),
+                        "Delta Acc (pp)": round(r["delta_acc"] * 100, 2),
+                        "Macro F1 (%)": round(r["macro_f1"] * 100, 2),
+                        "FPR (%)": round(r["fpr"] * 100, 2),
+                    }
+                    for r in abl
+                ],
+                use_container_width=True,
+                hide_index=True,
+            )
+    else:
+        st.info("Run `python -m evaluation.validation` to generate `docs/validation_results.json`.")
+
 # ---------------------------------------------------------------------------
 # TAB D: Event Management
 # ---------------------------------------------------------------------------
