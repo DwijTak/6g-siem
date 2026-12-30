@@ -1,4 +1,5 @@
 import torch
+from sionna.phy import config as sionna_config
 from sionna.phy.mapping import BinarySource, Mapper
 from sionna.phy.ofdm import ResourceGrid, ResourceGridMapper
 
@@ -67,6 +68,7 @@ class OFDMSimulator:
 
         if seed is not None:
             torch.manual_seed(seed)
+            sionna_config.seed = seed
 
         num_bits = self.num_data_symbols * self.num_bits_per_symbol
         bits = self.binary_source([batch_size, 1, 1, num_bits])
