@@ -13,11 +13,171 @@ from database.storage import fetch_events, init_db, log_event, update_event_stat
 from detection.feature_extractor import extract_features
 from detection.ml_detector import CLASSES, CHANNELS, DEFAULT_META_PATH, RandomForestDetector
 from detection.rule_detector import RuleBasedDetector
-from evaluation.benchmark import ATTACK_CLASSES, compare_detectors, generate_eval_samples, jsr_sweep
+from evaluation.benchmark import (
+    ATTACK_CLASSES,
+    compare_detectors,
+    evaluate_detector,
+    generate_eval_samples,
+    jsr_sweep,
+)
 from simulation.jamming_injector import PILOT_SYMBOLS
 from simulation.signal_simulator import OFDMSimulator
 
 st.set_page_config(page_title="OFDM-WIDS | Wireless Intrusion Detection", layout="wide")
+
+# ---------------------------------------------------------------------------
+# Cisco Packet Tracer Desktop Theme (CSS Only — Preserves Streamlit Icons)
+# ---------------------------------------------------------------------------
+st.markdown(
+    """
+    <style>
+      /* Apply Tahoma ONLY to text elements — DO NOT use * so icon fonts stay intact */
+      .stApp, h1, h2, h3, h4, p, label, input, button, select, textarea,
+      div[data-testid="stMetric"], div[data-testid="stDataFrame"],
+      button[data-baseweb="tab"] span {
+        font-family: "Tahoma", "Verdana", "Arial", sans-serif;
+      }
+
+      .stApp {
+        background-color: #F0F0F0;
+        color: #1F2937;
+      }
+
+      /* Cisco Blue top header bar */
+      header[data-testid="stHeader"] {
+        background-color: #049FD9;
+        border-bottom: 2px solid #0279A6;
+      }
+
+      .block-container {
+        padding-top: 1.6rem;
+        padding-bottom: 2rem;
+      }
+
+      /* Classic menu bar strip */
+      .pt-menubar {
+        background-color: #E8E8E8;
+        border: 1px solid #B8B8B8;
+        padding: 4px 10px;
+        font-size: 12px;
+        color: #111827;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 10px;
+      }
+      .pt-menubar-left span {
+        margin-right: 16px;
+        cursor: default;
+        color: #111827;
+      }
+      .pt-menubar-title {
+        color: #049FD9 !important;
+        font-weight: 700;
+        margin-right: 18px !important;
+      }
+
+      /* Crisp white metric cards */
+      div[data-testid="stMetric"],
+      div[data-testid="stVerticalBlockBorderWrapper"] {
+        background-color: #FFFFFF;
+        border: 1px solid #B8B8B8;
+        border-radius: 2px;
+        padding: 10px 12px;
+      }
+      div[data-testid="stMetric"] label,
+      div[data-testid="stMetric"] div {
+        color: #111827 !important;
+      }
+
+      /* Fix st.info / st.warning alert box contrast */
+      div[data-testid="stAlert"] {
+        background-color: #E9F6FC !important;
+        border: 1px solid #049FD9 !important;
+        border-radius: 2px !important;
+        color: #0F172A !important;
+      }
+      div[data-testid="stAlert"] p,
+      div[data-testid="stAlert"] strong {
+        color: #0F172A !important;
+      }
+
+      /* Classic rectangular Packet Tracer buttons */
+      div.stButton > button {
+        background: linear-gradient(180deg, #FFFFFF 0%, #E6E6E6 100%);
+        color: #111827;
+        border: 1px solid #A6A6A6;
+        border-radius: 2px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      div.stButton > button:hover {
+        border-color: #049FD9;
+        background: #E9F6FC;
+        color: #0279A6;
+      }
+      div.stButton > button[kind="primary"] {
+        background: #049FD9;
+        border: 1px solid #0279A6;
+        color: #FFFFFF;
+      }
+      div.stButton > button[kind="primary"]:hover {
+        background: #038CC0;
+        color: #FFFFFF;
+      }
+
+      /* Inspector-style tabs */
+      button[data-baseweb="tab"] {
+        background-color: #DCDCDC;
+        border: 1px solid #B8B8B8;
+        border-bottom: none;
+        border-radius: 2px 2px 0 0;
+        padding: 6px 14px;
+        margin-right: 2px;
+        color: #111827;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      button[data-baseweb="tab"][aria-selected="true"] {
+        background-color: #FFFFFF;
+        border-top: 2px solid #049FD9;
+        color: #049FD9;
+      }
+
+      /* Clean bordered tables & expanders */
+      div[data-testid="stDataFrame"],
+      div[data-testid="stExpander"] {
+        background-color: #FFFFFF;
+        border: 1px solid #B8B8B8;
+        border-radius: 2px;
+      }
+
+      /* Headings */
+      h1 {
+        color: #0F172A;
+        font-size: 1.45rem;
+        font-weight: 700;
+        margin-bottom: 0.15rem;
+      }
+      h2, h3, h4 {
+        color: #0369A1;
+      }
+    </style>
+    <div class="pt-menubar">
+      <div class="pt-menubar-left">
+        <span class="pt-menubar-title">■ Cisco Packet Tracer — OFDM-WIDS</span>
+        <span>File</span>
+        <span>Edit</span>
+        <span>Options</span>
+        <span>Simulation</span>
+        <span>Help</span>
+      </div>
+      <div>Logical Workspace · <b>OFDM_WIDS.pkt</b></div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
 init_db()
 
 
@@ -139,6 +299,7 @@ with tab_sim:
         if frame is not None:
             power = np.abs(frame["grid"]) ** 2
             fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 3.8))
+            fig.patch.set_facecolor("#FFFFFF")
 
             im = ax1.imshow(power, aspect="auto", origin="lower", cmap="inferno")
             for sym in PILOT_SYMBOLS:
@@ -153,7 +314,7 @@ with tab_sim:
             sc_mean = power.mean(axis=0)
             median_val = float(np.median(sc_mean))
             thr = 3.0 * (median_val + 1e-9)
-            ax2.plot(sc_mean, color="steelblue", linewidth=1.2, label="Mean Subcarrier Power")
+            ax2.plot(sc_mean, color="#049FD9", linewidth=1.2, label="Mean Subcarrier Power")
             ax2.axhline(thr, color="crimson", linestyle="--", linewidth=1.0, label=f"3x Median ({thr:.2f})")
             flagged = np.where(sc_mean > thr)[0]
             if len(flagged) > 0:
@@ -161,6 +322,7 @@ with tab_sim:
             ax2.set_title("Mean Power per Subcarrier")
             ax2.set_xlabel("Subcarrier Index")
             ax2.set_ylabel("Mean Power")
+            ax2.grid(alpha=0.3)
             ax2.legend(fontsize=8)
 
             plt.tight_layout()
@@ -269,6 +431,7 @@ with tab_perf:
 
             # Row 1: Confusion Matrix + JSR Sweep (TPR & FPR)
             fig_perf, (ax_cm, ax_jsr) = plt.subplots(1, 2, figsize=(11, 4))
+            fig_perf.patch.set_facecolor("#FFFFFF")
             target_row = comp[-1]
             cm_data = np.array(target_row["confusion_matrix"])
             ax_cm.imshow(cm_data, cmap="Blues")
@@ -289,8 +452,8 @@ with tab_perf:
             ax_jsr.plot(jsrs, [x["fpr"] * 100 for x in r_sw], "o--", alpha=0.7, label="Rule FPR")
             if rf_det is not None:
                 m_sw = jsr_sweep(sim, rf_det, channel_type=eval_ch, frames_per_attack=15, clean_frames=20)
-                ax_jsr.plot(jsrs, [x["detection_rate"] * 100 for x in m_sw], "s-", label="RF TPR")
-                ax_jsr.plot(jsrs, [x["fpr"] * 100 for x in m_sw], "s--", alpha=0.7, label="RF FPR")
+                ax_jsr.plot(jsrs, [x["detection_rate"] * 100 for x in m_sw], "s-", color="#049FD9", label="RF TPR")
+                ax_jsr.plot(jsrs, [x["fpr"] * 100 for x in m_sw], "s--", color="#049FD9", alpha=0.7, label="RF FPR")
             ax_jsr.set_title(f"TPR & FPR vs. JSR ({eval_ch}, SNR=10 dB)")
             ax_jsr.set_xlabel("JSR (dB)")
             ax_jsr.set_ylabel("Rate (%)")
@@ -305,6 +468,7 @@ with tab_perf:
             # Row 2: Per-attack TPR vs JSR (RF if loaded, else Rule)
             if rf_det is not None:
                 fig_atk, ax_atk = plt.subplots(figsize=(7, 3.3))
+                fig_atk.patch.set_facecolor("#FFFFFF")
                 for atk in ATTACK_CLASSES:
                     ax_atk.plot(
                         jsrs,
@@ -329,7 +493,8 @@ with tab_perf:
         with col_g:
             g_rows = list(reversed(rf_meta["gini_importance"]))
             fig_g, ax_g = plt.subplots(figsize=(5.5, 3.2))
-            ax_g.barh([r["feature"] for r in g_rows], [r["importance"] for r in g_rows], color="steelblue")
+            fig_g.patch.set_facecolor("#FFFFFF")
+            ax_g.barh([r["feature"] for r in g_rows], [r["importance"] for r in g_rows], color="#049FD9")
             ax_g.set_title("Gini Impurity Importance")
             ax_g.set_xlabel("Importance")
             plt.tight_layout()
@@ -339,6 +504,7 @@ with tab_perf:
             if "permutation_importance" in rf_meta:
                 p_rows = list(reversed(rf_meta["permutation_importance"]))
                 fig_p, ax_p = plt.subplots(figsize=(5.5, 3.2))
+                fig_p.patch.set_facecolor("#FFFFFF")
                 ax_p.barh(
                     [r["feature"] for r in p_rows],
                     [r["importance_mean"] for r in p_rows],
@@ -364,7 +530,6 @@ with tab_perf:
         import json as _json
         val_data = _json.loads(val_path.read_text())
 
-        # Multi-seed summary metrics
         ms = val_data.get("multi_seed", {})
         if ms and "summary" in ms:
             st.caption(
@@ -396,7 +561,6 @@ with tab_perf:
                     hide_index=True,
                 )
 
-        # Feature ablation bar chart + table
         abl = val_data.get("feature_ablation", [])
         if abl:
             st.markdown("##### Leave-One-Feature-Out Ablation (`seed=42`)")
@@ -407,6 +571,7 @@ with tab_perf:
             colors_a = ["#d9534f" if d < 0 else "#5cb85c" for d in deltas_a]
 
             fig_a, ax_a = plt.subplots(figsize=(7.0, 3.0))
+            fig_a.patch.set_facecolor("#FFFFFF")
             ax_a.barh(labels_a[::-1], deltas_a[::-1], color=colors_a[::-1])
             ax_a.axvline(0.0, color="gray", linewidth=0.9, linestyle="--")
             ax_a.set_xlabel("Accuracy Change vs. All 7 Features (pp)")
